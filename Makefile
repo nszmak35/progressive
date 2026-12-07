@@ -31,6 +31,7 @@ GEN_HEADERS = \
 	$(GENDIR)/wlr-layer-shell-unstable-v1-protocol.h \
 	$(GENDIR)/wlr-output-power-management-unstable-v1-protocol.h \
 	$(GENDIR)/xdg-shell-protocol.h \
+	$(GENDIR)/tablet-v2-protocol.h \
 	$(GENDIR)/ext-workspace-v1-protocol.h \
 	$(GENDIR)/progressive-ipc-unstable-v1-protocol.h
 
@@ -110,6 +111,11 @@ $(GENDIR)/xdg-shell-protocol.h:
 	@mkdir -p $(@D)
 	$(WAYLAND_SCANNER) server-header \
 		$(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
+
+$(GENDIR)/tablet-v2-protocol.h:
+	@mkdir -p $(@D)
+	$(WAYLAND_SCANNER) server-header \
+		$(WAYLAND_PROTOCOLS)/unstable/tablet/tablet-unstable-v2.xml $@
 
 $(GENDIR)/wlr-layer-shell-unstable-v1-protocol.h: $(PROTODIR)/wlr-layer-shell-unstable-v1.xml
 	@mkdir -p $(@D)

@@ -85,6 +85,9 @@
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_tablet_pad.h>
+#include <wlr/types/wlr_tablet_tool.h>
+#include <wlr/types/wlr_tablet_v2.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
@@ -2278,6 +2281,10 @@ cleanuplisteners(void)
 	wl_list_remove(&cursor_pinch_begin.link);
 	wl_list_remove(&cursor_pinch_update.link);
 	wl_list_remove(&cursor_pinch_end.link);
+	wl_list_remove(&cursor_tablet_proximity.link);
+	wl_list_remove(&cursor_tablet_axis.link);
+	wl_list_remove(&cursor_tablet_button.link);
+	wl_list_remove(&cursor_tablet_tip.link);
 	wl_list_remove(&gpu_reset.link);
 	wl_list_remove(&layout_change.link);
 	wl_list_remove(&new_idle_inhibitor.link);
@@ -2431,6 +2438,12 @@ setup(void)
 	wl_signal_add(&cursor->events.pinch_begin, &cursor_pinch_begin);
 	wl_signal_add(&cursor->events.pinch_update, &cursor_pinch_update);
 	wl_signal_add(&cursor->events.pinch_end, &cursor_pinch_end);
+
+	tablet_mgr = wlr_tablet_v2_create(dpy);
+	wl_signal_add(&cursor->events.tablet_tool_proximity, &cursor_tablet_proximity);
+	wl_signal_add(&cursor->events.tablet_tool_axis, &cursor_tablet_axis);
+	wl_signal_add(&cursor->events.tablet_tool_button, &cursor_tablet_button);
+	wl_signal_add(&cursor->events.tablet_tool_tip, &cursor_tablet_tip);
 
 	cursor_shape_mgr = wlr_cursor_shape_manager_v1_create(dpy, 1);
 	wl_signal_add(&cursor_shape_mgr->events.request_set_shape, &request_set_cursor_shape);
