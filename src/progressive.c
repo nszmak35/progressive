@@ -551,14 +551,42 @@ static void
 setfullscreen(Client *c, int fullscreen)
 {
 	Monitor *m = c->mon;
+	struct wlr_scene_tree *dst;
 
 	c->isfullscreen = fullscreen;
 	if (!m || !c->scene || !client_surface(c)->mapped)
 		return;
 	c->bw = fullscreen ? 0 : cfg.borderpx;
 	client_set_fullscreen(c, fullscreen);
-	wlr_scene_node_reparent(&c->scene->node, layers[fullscreen ? LyrFS :
-		(c->isfloat ? LyrFloat : LyrWin)]);
+	dst = layers[fullscreen ? LyrFS : (c->isfloat ? LyrFloat : LyrWin)];
+	if (fullscreen && c->scene->node.parent != layers[LyrFS]) {
+		struct wlr_scene_tree *src = c->scene->node.parent;
+		struct wl_list *next = c->scene->node.link.next;
+
+		c->fs_parent = src;
+		c->fs_above = NULL;
+		if (next != &src->children) {
+			struct wlr_scene_node *above;
+
+			above = wl_container_of(next, above, link);
+			c->fs_above = above;
+		}
+	}
+	wlr_scene_node_reparent(&c->scene->node, dst);
+	if (!fullscreen) {
+		if (c->fs_parent == dst && c->fs_above) {
+			struct wlr_scene_node *n;
+
+			wl_list_for_each(n, &dst->children, link) {
+				if (n == c->fs_above) {
+					wlr_scene_node_place_below(&c->scene->node, n);
+					break;
+				}
+			}
+		}
+		c->fs_parent = NULL;
+		c->fs_above = NULL;
+	}
 	if (fullscreen) {
 		c->geom = m->m;
 		wlr_scene_node_set_enabled(&c->scene->node, c->tag == m->tag);

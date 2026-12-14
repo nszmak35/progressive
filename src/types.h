@@ -57,6 +57,8 @@ struct Client {
 	unsigned int bw;
 	uint32_t resize;          /* configure serial of a pending resize */
 	int isfullscreen, isurgent, isfloat, mapped_once;
+	struct wlr_scene_tree *fs_parent;
+	struct wlr_scene_node *fs_above;
 	int tag;                  /* tag (0-based) the window lives on */
 
 	struct Body *body;
