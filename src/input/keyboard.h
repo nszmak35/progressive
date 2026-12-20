@@ -85,6 +85,23 @@ kblayout_notify(KeyboardGroup *kb)
 }
 
 static void
+kblayout_apply(xkb_layout_index_t idx)
+{
+	struct wlr_keyboard *k = &kb_group->wlr_group->keyboard;
+	uint32_t depressed = k->modifiers.depressed, latched = k->modifiers.latched;
+	uint32_t locked = k->modifiers.locked;
+	KbDev *d;
+
+	wl_list_for_each(d, &kb_devs, link) {
+		if (!d->kb->xkb_state)
+			continue;
+		wlr_keyboard_notify_modifiers(d->kb, d->kb->modifiers.depressed,
+			d->kb->modifiers.latched, d->kb->modifiers.locked, idx);
+	}
+	wlr_keyboard_notify_modifiers(k, depressed, latched, locked, idx);
+}
+
+static void
 kblayout_next(void)
 {
 	struct wlr_keyboard *k = &kb_group->wlr_group->keyboard;
@@ -96,8 +113,7 @@ kblayout_next(void)
 	if (n < 2)
 		return;
 	cur = xkb_state_serialize_layout(k->xkb_state, XKB_STATE_LAYOUT_EFFECTIVE);
-	wlr_keyboard_notify_modifiers(k, k->modifiers.depressed, k->modifiers.latched,
-		k->modifiers.locked, (cur + 1) % n);
+	kblayout_apply((cur + 1) % n);
 }
 
 static void
@@ -107,8 +123,7 @@ kblayout_set(uint32_t index)
 
 	if (!k->keymap || !k->xkb_state || index >= xkb_keymap_num_layouts(k->keymap))
 		return;
-	wlr_keyboard_notify_modifiers(k, k->modifiers.depressed, k->modifiers.latched,
-		k->modifiers.locked, index);
+	kblayout_apply(index);
 }
 
 static void
@@ -132,6 +147,11 @@ createkeyboard(struct wlr_keyboard *keyboard)
 	d->kb = keyboard;
 	LISTEN(&keyboard->base.events.destroy, &d->destroy, kbdev_destroy);
 	wl_list_insert(&kb_devs, &d->link);
+	if (keyboard->xkb_state && kb_group->wlr_group->keyboard.xkb_state)
+		wlr_keyboard_notify_modifiers(keyboard, keyboard->modifiers.depressed,
+			keyboard->modifiers.latched, keyboard->modifiers.locked,
+			xkb_state_serialize_layout(kb_group->wlr_group->keyboard.xkb_state,
+				XKB_STATE_LAYOUT_EFFECTIVE));
 }
 
 /* Applies a changed layout/options on a running system */
