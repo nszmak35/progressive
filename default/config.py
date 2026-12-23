@@ -118,6 +118,8 @@ class Input:
     keyboard_options = "grp:win_space_toggle"
     repeat_rate = 25
     repeat_delay = 600
+    cursor_size = 20
+    cursor_theme = ""
     tap_to_click = True
     tap_and_drag = True
     drag_lock = True

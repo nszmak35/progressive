@@ -1536,6 +1536,55 @@ run_action(const char *name_in, const char *sarg_in, double darg)
 	return 1;
 }
 
+static bool
+cursor_apply_config(void)
+{
+	static int applied;
+	static char applied_theme[256];
+	const char *theme = cfg.cursor_theme ? cfg.cursor_theme : "";
+	char size[16];
+
+	if (cursor_mgr && applied == cfg.cursor_size &&
+			!strncmp(applied_theme, theme, sizeof(applied_theme) - 1))
+		return false;
+	if (cursor_mgr) {
+		wlr_cursor_unset_image(cursor);
+		wlr_xcursor_manager_destroy(cursor_mgr);
+	}
+	applied = cfg.cursor_size;
+	if (!*theme && *applied_theme)
+		unsetenv("XCURSOR_THEME");
+	snprintf(applied_theme, sizeof(applied_theme), "%s", theme);
+	if (!(cursor_mgr = wlr_xcursor_manager_create(*theme ? applied_theme : NULL, applied)))
+		die("progressive: couldn't create the cursor manager");
+	snprintf(size, sizeof(size), "%d", applied);
+	setenv("XCURSOR_SIZE", size, 1);
+	if (*theme)
+		setenv("XCURSOR_THEME", applied_theme, 1);
+	return true;
+}
+
+static void
+cursor_reload(void)
+{
+	if (!cursor_apply_config())
+		return;
+#ifdef XWAYLAND
+	if (xwayland && xwayland->display_name)
+		xwayland_set_cursor();
+#endif
+	if (cursor_mode == CurMove)
+		wlr_cursor_set_xcursor(cursor, cursor_mgr, "all-scroll");
+	else if (cursor_mode == CurResize)
+		wlr_cursor_set_xcursor(cursor, cursor_mgr, "se-resize");
+	else if (cursor_mode == CurPan)
+		wlr_cursor_set_xcursor(cursor, cursor_mgr, "grabbing");
+	else if (cursor_mode == CurPressed)
+		wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
+	else
+		cursor_after_grab();
+}
+
 static void
 reload_config(void)
 {
@@ -1555,6 +1604,7 @@ reload_config(void)
 	keyboard_apply_config();
 	keyboard_resolve_keys();
 	keyboard_reload_keymap();
+	cursor_reload();
 	reapply_pointer_config();
 	color_fade_to(&root_fade, cfg.rootcolor, mono_ms());    /* both colours move smoothly */
 	color_fade_to(&stars_fade, stars_goal(), mono_ms());
@@ -2450,8 +2500,7 @@ setup(void)
 
 	cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(cursor, output_layout);
-	cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
-	setenv("XCURSOR_SIZE", "24", 1);
+	cursor_apply_config();
 	setenv("XDG_CURRENT_DESKTOP", "progressive:wlroots", 1);
 	setenv("XDG_SESSION_TYPE", "wayland", 1);
 

@@ -105,6 +105,8 @@ static const Field fields[] = {
 	F("Input", keyboard_options, T_STR),
 	F("Input", repeat_rate, T_INT),
 	F("Input", repeat_delay, T_INT),
+	F("Input", cursor_size, T_INT),
+	F("Input", cursor_theme, T_STR),
 	F("Input", tap_to_click, T_BOOL),
 	F("Input", tap_and_drag, T_BOOL),
 	F("Input", drag_lock, T_BOOL),
@@ -488,6 +490,7 @@ config_free(Config *c)
 	free(c->modkey);
 	free(c->keyboard_layout);
 	free(c->keyboard_options);
+	free(c->cursor_theme);
 	free(c->scroll_method);
 	free(c->click_method);
 	free(c->send_events_mode);
@@ -1237,6 +1240,7 @@ sanitize(Config *c, void (*warn)(const char *))
 	/* Input */
 	FIXI(repeat_rate, 0, 1000);
 	FIXI(repeat_delay, 0, 10000);
+	FIXI(cursor_size, 8, 256);
 	FIXD(accel_speed, -1.0, 1.0);
 	FIXI(swipe_min_threshold, 0, 10000);
 
@@ -1475,6 +1479,8 @@ config_defaults(Config *c)
 	set_str(&c->keyboard_options, "");
 	c->repeat_rate = 25;
 	c->repeat_delay = 600;
+	c->cursor_size = 20;
+	set_str(&c->cursor_theme, "");
 	c->tap_to_click = c->tap_and_drag = c->drag_lock = true;
 	c->disable_while_typing = true;
 	set_str(&c->scroll_method, "LIBINPUT_CONFIG_SCROLL_2FG");

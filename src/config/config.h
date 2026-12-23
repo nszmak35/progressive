@@ -115,6 +115,8 @@ typedef struct Config {
 	/* Input */
 	char *modkey, *keyboard_layout, *keyboard_options;
 	int repeat_rate, repeat_delay;
+	int cursor_size;
+	char *cursor_theme;
 	bool tap_to_click, tap_and_drag, drag_lock, natural_scrolling;
 	bool disable_while_typing, left_handed, middle_button_emulation;
 	char *scroll_method, *click_method, *send_events_mode, *accel_profile, *button_map;

@@ -118,16 +118,23 @@ sethints(struct wl_listener *listener, void *data)
 }
 
 static void
-xwaylandready(struct wl_listener *listener, void *data)
+xwayland_set_cursor(void)
 {
 	struct wlr_xcursor *xcursor;
 
-	(void)listener; (void)data;
-	wlr_xwayland_set_seat(xwayland, seat);
+	wlr_xcursor_manager_load(cursor_mgr, 1);
 	if ((xcursor = wlr_xcursor_manager_get_xcursor(cursor_mgr, "default", 1)))
 		wlr_xwayland_set_cursor(xwayland,
 			wlr_xcursor_image_get_buffer(xcursor->images[0]),
 			xcursor->images[0]->hotspot_x, xcursor->images[0]->hotspot_y);
+}
+
+static void
+xwaylandready(struct wl_listener *listener, void *data)
+{
+	(void)listener; (void)data;
+	wlr_xwayland_set_seat(xwayland, seat);
+	xwayland_set_cursor();
 	setenv("DISPLAY", xwayland->display_name, 1);
 }
 #endif
