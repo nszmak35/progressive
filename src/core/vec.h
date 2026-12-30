@@ -37,13 +37,12 @@ static inline double clampd(double v, double lo, double hi)
 }
 static inline double lerpd(double a, double b, double t) { return a + (b - a) * t; }
 
-/* Wrap an angle to (-pi, pi] */
+/* Wrap an angle to [-pi, pi) */
 static inline double wrap_pi(double a)
 {
-	a = fmod(a + M_PI, 2.0 * M_PI);
-	if (a < 0)
-		a += 2.0 * M_PI;
-	return a - M_PI;
+	const double tau = 2.0 * M_PI;
+
+	return a - tau * floor((a + M_PI) / tau);
 }
 
 /* Frame-rate independent exponential approach */

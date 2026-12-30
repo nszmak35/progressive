@@ -90,7 +90,10 @@ typedef struct Universe {
 	int n, cap;
 	int *by_depth;
 	int by_depth_cap;
+	Body **roots;
+	int roots_cap;
 	OrbitParams p;
+	double sin_inc, cos_inc;   /* cached sin/cos of p.inclination */
 	double time;
 	double accum;
 	int next_id, next_order;

@@ -575,14 +575,23 @@ stars_update(Monitor *m, double now)
 	oy = -(key[1] * key[4] + (key[3] - M_PI / 2.0) * H * 1.6) * cfg.star_parallax;
 	for (i = 0; i < m->nstars; i++) {
 		StarDot *s = &m->stars[i];
-		double x = fmod(s->x * W + ox * s->depth, W);
-		double y = fmod(s->y * H + oy * s->depth, H);
+		double x = s->x * W + ox * s->depth;
+		double y = s->y * H + oy * s->depth;
+		int ix, iy;
 
+		x -= W * floor(x / W);
+		y -= H * floor(y / H);
 		if (x < 0)
 			x += W;
 		if (y < 0)
 			y += H;
-		wlr_scene_node_set_position(&s->rect->node, (int)x, (int)y);
+		ix = (int)x;
+		iy = (int)y;
+		if (ix == s->ix && iy == s->iy)
+			continue;
+		s->ix = ix;
+		s->iy = iy;
+		wlr_scene_node_set_position(&s->rect->node, ix, iy);
 	}
 }
 
@@ -592,6 +601,8 @@ typedef struct {
 	struct wlr_buffer base;
 	uint32_t *px;
 	size_t stride;
+	int *rects;              /* areas painted last time (x0, y0, x1, y1) */
+	int nrects, rects_cap;
 } PixBuf;
 
 static void
@@ -600,6 +611,7 @@ pixbuf_destroy(struct wlr_buffer *b)
 	PixBuf *p = wl_container_of(b, p, base);
 
 	free(p->px);
+	free(p->rects);
 	free(p);
 }
 
@@ -644,6 +656,7 @@ pixbuf_create(int w, int h)
 	return p;
 }
 
+/* Paints one segment with a soft edge using single-precision math */
 static void
 raster_segment(PixBuf *p, double x0, double y0, double x1, double y1, double half,
 		const float *rgb, float alpha)
@@ -651,7 +664,11 @@ raster_segment(PixBuf *p, double x0, double y0, double x1, double y1, double hal
 	int w = p->base.width, h = p->base.height;
 	int minx = (int)floor(MIN(x0, x1) - half - 1), maxx = (int)ceil(MAX(x0, x1) + half + 1);
 	int miny = (int)floor(MIN(y0, y1) - half - 1), maxy = (int)ceil(MAX(y0, y1) + half + 1);
-	double dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+	float fx0 = (float)x0, fy0 = (float)y0;
+	float dx = (float)(x1 - x0), dy = (float)(y1 - y0), len2 = dx * dx + dy * dy;
+	float fhalf = (float)half, falpha = alpha * 255.0f;
+	float cr = rgb[0], cg = rgb[1], cb = rgb[2];
+	size_t row = p->stride / 4;
 	int x, y;
 
 	minx = MAX(minx, 0);
@@ -659,32 +676,71 @@ raster_segment(PixBuf *p, double x0, double y0, double x1, double y1, double hal
 	maxx = MIN(maxx, w - 1);
 	maxy = MIN(maxy, h - 1);
 	for (y = miny; y <= maxy; y++) {
-		for (x = minx; x <= maxx; x++) {
-			double px = x + 0.5 - x0, py = y + 0.5 - y0;
-			double t = len2 > 1e-9 ? (px * dx + py * dy) / len2 : 0.0, d, cov;
-			uint32_t *dst = &p->px[(size_t)y * (p->stride / 4) + (size_t)x];
-			uint32_t a, r, g, b, old_a;
+		uint32_t *dst = &p->px[(size_t)y * row + (size_t)minx];
+		float py = (float)(y + 0.5) - fy0;
 
-			t = t < 0 ? 0 : (t > 1 ? 1 : t);
-			{
-				double ex = px - t * dx, ey = py - t * dy;
+		for (x = minx; x <= maxx; x++, dst++) {
+			float px = (float)(x + 0.5) - fx0;
+			float t = len2 > 1e-9f ? (px * dx + py * dy) / len2 : 0.0f;
+			float ex, ey, cov;
+			uint32_t a, old_a, r, g, b;
 
-				d = sqrt(ex * ex + ey * ey);
-			}
-			cov = half + 0.5 - d;
-			if (cov <= 0.0)
+			t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+			ex = px - t * dx;
+			ey = py - t * dy;
+			cov = fhalf + 0.5f - sqrtf(ex * ex + ey * ey);
+			if (cov <= 0.0f)
 				continue;
-			cov = cov > 1.0 ? 1.0 : cov;
-			a = (uint32_t)(cov * alpha * 255.0 + 0.5);
+			cov = cov > 1.0f ? 1.0f : cov;
+			a = (uint32_t)(cov * falpha + 0.5f);
 			old_a = *dst >> 24;
 			if (a <= old_a)
 				continue;
-			r = (uint32_t)(rgb[0] * a + 0.5);
-			g = (uint32_t)(rgb[1] * a + 0.5);
-			b = (uint32_t)(rgb[2] * a + 0.5);
+			r = (uint32_t)(cr * (float)a + 0.5f);
+			g = (uint32_t)(cg * (float)a + 0.5f);
+			b = (uint32_t)(cb * (float)a + 0.5f);
 			*dst = (a << 24) | (r << 16) | (g << 8) | b;
 		}
 	}
+}
+
+static void
+pixbuf_clear_rect(PixBuf *p, int minx, int miny, int maxx, int maxy)
+{
+	size_t row = p->stride / 4;
+	int y, bytes;
+
+	if (minx > maxx || miny > maxy)
+		return;
+	bytes = (maxx - minx + 1) * 4;
+	for (y = miny; y <= maxy; y++)
+		memset(&p->px[(size_t)y * row + (size_t)minx], 0, (size_t)bytes);
+}
+
+/* Erases what was painted into this texture last time */
+static void
+pixbuf_clear_old(PixBuf *p)
+{
+	int i;
+
+	for (i = 0; i < p->nrects; i++) {
+		int *r = &p->rects[i * 4];
+
+		pixbuf_clear_rect(p, r[0], r[1], r[2], r[3]);
+	}
+	p->nrects = 0;
+}
+
+/* Remembers a rectangle to erase on the next reuse */
+static void
+pixbuf_record_rect(PixBuf *p, int minx, int miny, int maxx, int maxy)
+{
+	int *r;
+
+	if (minx > maxx || miny > maxy || p->nrects >= p->rects_cap)
+		return;
+	r = &p->rects[p->nrects++ * 4];
+	r[0] = minx; r[1] = miny; r[2] = maxx; r[3] = maxy;
 }
 
 static bool ring_instant;
@@ -715,8 +771,46 @@ ring_destroy(Ring *r)
 		wlr_scene_node_destroy(&r->glow->node);
 	if (r->cpu)
 		wlr_scene_node_destroy(&r->cpu->node);
+	if (r->cpu_pool[0])
+		wlr_buffer_drop(r->cpu_pool[0]);
+	if (r->cpu_pool[1])
+		wlr_buffer_drop(r->cpu_pool[1]);
 	wl_list_remove(&r->link);
 	free(r);
+}
+
+/* Takes the next pooled texture, resizing it only when the ring's box changes.
+ * Two textures alternate so the scene never reads a buffer being painted. */
+static PixBuf *
+ring_pool_acquire(Ring *r, int w, int h, int nseg)
+{
+	int slot = 1 - r->cpu_cur;
+	PixBuf *p = NULL;
+
+	if (r->cpu_pool[slot]) {
+		p = wl_container_of(r->cpu_pool[slot], p, base);
+		if (p->base.width != w || p->base.height != h) {
+			wlr_buffer_drop(r->cpu_pool[slot]);
+			r->cpu_pool[slot] = NULL;
+			p = NULL;
+		}
+	}
+	if (!p) {
+		p = pixbuf_create(w, h);
+		if (!p)
+			return NULL;
+		r->cpu_pool[slot] = &p->base;
+	}
+	if (p->rects_cap < nseg) {
+		int *nr = realloc(p->rects, sizeof(int) * 4 * (size_t)nseg);
+
+		if (!nr)
+			return NULL;
+		p->rects = nr;
+		p->rects_cap = nseg;
+	}
+	r->cpu_cur = slot;
+	return p;
 }
 
 static Ring *
@@ -868,6 +962,13 @@ clip_rect(double *x0, double *y0, double *x1, double *y1, double rx0, double ry0
 	return true;
 }
 
+/* Rounds to nearest like lround(), without a libm call in the hot path */
+static inline uint32_t
+ring_key_num(double v)
+{
+	return (uint32_t)(int32_t)(v >= 0.0 ? v + 0.5 : v - 0.5);
+}
+
 /* Perspective ring */
 static void
 ring_draw_cpu(Monitor *m, Ring *r, Body *parent, double radius, float a)
@@ -944,10 +1045,10 @@ ring_draw_cpu(Monitor *m, Ring *r, Body *parent, double radius, float a)
 	for (i = 0; i < n; i++) {
 		if (!seg[i])
 			continue;
-		key = (key ^ (uint32_t)(int)lround(sx0[i] * 2.0)) * 16777619u;
-		key = (key ^ (uint32_t)(int)lround(sy0[i] * 2.0)) * 16777619u;
-		key = (key ^ (uint32_t)(int)lround(sx1[i] * 2.0)) * 16777619u;
-		key = (key ^ (uint32_t)(int)lround(sy1[i] * 2.0)) * 16777619u;
+		key = (key ^ ring_key_num(sx0[i] * 2.0)) * 16777619u;
+		key = (key ^ ring_key_num(sy0[i] * 2.0)) * 16777619u;
+		key = (key ^ ring_key_num(sx1[i] * 2.0)) * 16777619u;
+		key = (key ^ ring_key_num(sy1[i] * 2.0)) * 16777619u;
 	}
 	key ^= (uint32_t)w * 31u + (uint32_t)h + (uint32_t)n;
 	{
@@ -958,7 +1059,7 @@ ring_draw_cpu(Monitor *m, Ring *r, Body *parent, double radius, float a)
 		int si;
 
 		for (si = 0; si < 9; si++)
-			key = (key ^ (uint32_t)(int)lround(style[si] * 1000.0)) * 16777619u;
+			key = (key ^ ring_key_num(style[si] * 1000.0)) * 16777619u;
 	}
 
 	if (!r->cpu || key != (uint32_t)r->cpu_serial) {
@@ -967,7 +1068,10 @@ ring_draw_cpu(Monitor *m, Ring *r, Body *parent, double radius, float a)
 		float line_a = (float)cfg.orbit_opacity * cfg.orbit_color[3];
 		float glow_a = (float)cfg.orbit_glow_opacity * cfg.orbit_color[3];
 		double half = MAX(0.5, cfg.orbit_thickness / 2.0);
+		double glow_half = glow_w > 0.5 ? glow_w / 2.0 : 0.0;
+		double clear_half = MAX(half, glow_half);
 		double zspan = zmax - zmin;
+		double near_f[RING_SEG_MAX];
 
 		if (ring_cpu_budget <= 0) {
 			m->rings_pending = true;
@@ -976,29 +1080,49 @@ ring_draw_cpu(Monitor *m, Ring *r, Body *parent, double radius, float a)
 			return;
 		}
 		ring_cpu_budget--;
-		if (!(pb = pixbuf_create(w, h)))
+		if (!(pb = ring_pool_acquire(r, w, h, n)))
 			return;
-		for (int pass = 0; pass < 2; pass++) {
-			if (pass == 0 && glow_w <= 0.5)
-				continue;
-			for (i = 0; i < n; i++) {
-				double near_f = 1.0;
+		/* erase the previous drawing, then paint the new one into the reused texture */
+		pixbuf_clear_old(pb);
+		for (i = 0; i < n; i++) {
+			double x0, y0, x1, y1;
+			int cx0, cy0, cx1, cy1;
 
+			if (!seg[i])
+				continue;
+			x0 = sx0[i] - ox; y0 = sy0[i] - oy;
+			x1 = sx1[i] - ox; y1 = sy1[i] - oy;
+			cx0 = MAX((int)floor(MIN(x0, x1) - clear_half - 1), 0);
+			cy0 = MAX((int)floor(MIN(y0, y1) - clear_half - 1), 0);
+			cx1 = MIN((int)ceil(MAX(x0, x1) + clear_half + 1), w - 1);
+			cy1 = MIN((int)ceil(MAX(y0, y1) + clear_half + 1), h - 1);
+			if (cx0 <= cx1 && cy0 <= cy1) {
+				pixbuf_clear_rect(pb, cx0, cy0, cx1, cy1);
+				pixbuf_record_rect(pb, cx0, cy0, cx1, cy1);
+			}
+			near_f[i] = 1.0;
+			if (zspan > 1.0)
+				near_f[i] = 1.0 - (sz[i] - zmin) / zspan;
+			near_f[i] = 0.4 + 0.6 * near_f[i];
+		}
+		if (glow_w > 0.5) {
+			for (i = 0; i < n; i++) {
 				if (!seg[i])
 					continue;
-				if (zspan > 1.0)
-					near_f = 1.0 - (sz[i] - zmin) / zspan;
-				near_f = 0.4 + 0.6 * near_f;
 				raster_segment(pb, sx0[i] - ox, sy0[i] - oy, sx1[i] - ox, sy1[i] - oy,
-					pass == 0 ? glow_w / 2.0 : half, rgb,
-					(pass == 0 ? glow_a : line_a) * (float)near_f);
+					glow_half, rgb, glow_a * (float)near_f[i]);
 			}
+		}
+		for (i = 0; i < n; i++) {
+			if (!seg[i])
+				continue;
+			raster_segment(pb, sx0[i] - ox, sy0[i] - oy, sx1[i] - ox, sy1[i] - oy,
+				half, rgb, line_a * (float)near_f[i]);
 		}
 		if (!r->cpu)
 			r->cpu = wlr_scene_buffer_create(m->space_tree, &pb->base);
 		else
 			wlr_scene_buffer_set_buffer(r->cpu, &pb->base);
-		wlr_buffer_drop(&pb->base);
 		r->cpu_serial = (int)key;
 	}
 	if (!r->cpu)
@@ -1606,23 +1730,31 @@ world_place_floats(Monitor *m, double now)
 		if (!vis)
 			continue;
 		changed = fabs(c->k - k) > 1e-6 || c->geom.x != m->m.x + x || c->geom.y != m->m.y + y;
-		c->cut_l = cut_l;
-		c->cut_r = cut_r;
 		{
-			PgScaleData d = { .client = c, .zoom = k, .scale_x = k, .scale_y = k };
+			bool cuts_changed = c->cut_l != cut_l || c->cut_r != cut_r;
 
-			client_get_clip(c, &d.clip);
-			wlr_scene_node_for_each_buffer(&c->scene_surface->node, pg_canvas_buffer_apply, &d);
-			pg_canvas_popups(c, k, k, (int)lround(c->bw * k));
-			if (c->k_dirty || decor_sig(c, k) != c->dsig) {
+			c->cut_l = cut_l;
+			c->cut_r = cut_r;
+			/* only touch the scene buffers when something visible actually changed */
+			if (c->k_dirty || cuts_changed || fabs(c->k - k) > 1e-6 ||
+					decor_sig(c, k) != c->dsig) {
+				PgScaleData d = { .client = c, .zoom = k, .scale_x = k, .scale_y = k };
+
+				client_get_clip(c, &d.clip);
+				wlr_scene_node_for_each_buffer(&c->scene_surface->node,
+					pg_canvas_buffer_apply, &d);
+				pg_canvas_popups(c, k, k, (int)lround(c->bw * k));
 				decor_apply(c, k);
 				c->k = k;
 				c->k_dirty = false;
 			}
 		}
-		c->geom.x = m->m.x + x;
-		c->geom.y = m->m.y + y;
-		wlr_scene_node_set_position(&c->scene->node, c->geom.x, c->geom.y);
+		if (c->geom.x != m->m.x + x || c->geom.y != m->m.y + y) {
+			c->geom.x = m->m.x + x;
+			c->geom.y = m->m.y + y;
+			wlr_scene_node_set_position(&c->scene->node, c->geom.x, c->geom.y);
+			changed = true;
+		}
 		if (changed)
 			world_clients_moved = true;
 		if (m->tag_anim)
@@ -1949,6 +2081,25 @@ world_frame(Monitor *m, double now, double dt)
 				more = true;
 	}
 	return more;
+}
+
+/* True when an opaque fullscreen window hides the whole orbital world */
+static bool
+world_covered(Monitor *m)
+{
+	Client *c = focustop(m);
+	struct wlr_surface *s;
+
+	if (!c || !c->isfullscreen || !c->scene || m->tag_anim)
+		return false;
+	if (c->mon != m || c->tag != m->tag || !c->scene->node.enabled)
+		return false;
+	s = client_surface(c);
+	if (!s || !s->mapped || s->current.width <= 0 || s->current.height <= 0)
+		return false;
+	return c->geom.x <= m->m.x && c->geom.y <= m->m.y &&
+		c->geom.x + c->geom.width >= m->m.x + m->m.width &&
+		c->geom.y + c->geom.height >= m->m.y + m->m.height;
 }
 
 /* ----------------------------------------------------- dragging & fling */

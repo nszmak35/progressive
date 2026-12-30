@@ -54,6 +54,15 @@ orbit_params_default(OrbitParams *p)
 	p->fling_gain = 1.0;
 }
 
+static void
+cache_params(Universe *u)
+{
+	double inc = deg2rad(u->p.inclination);
+
+	u->sin_inc = sin(inc);
+	u->cos_inc = cos(inc);
+}
+
 void
 uni_init(Universe *u, const OrbitParams *p)
 {
@@ -62,6 +71,7 @@ uni_init(Universe *u, const OrbitParams *p)
 		u->p = *p;
 	else
 		orbit_params_default(&u->p);
+	cache_params(u);
 	u->next_id = 1;
 	u->layout_dirty = true;
 }
@@ -75,6 +85,7 @@ uni_free(Universe *u)
 		free(u->bodies[i]);
 	free(u->bodies);
 	free(u->by_depth);
+	free(u->roots);
 	memset(u, 0, sizeof(*u));
 }
 
@@ -84,6 +95,7 @@ uni_set_params(Universe *u, const OrbitParams *p)
 	int i;
 
 	u->p = *p;
+	cache_params(u);
 	for (i = 0; i < u->n; i++) {
 		Body *b = u->bodies[i];
 		b->r = body_radius(b->w, b->h, p->collision_scale);
@@ -165,8 +177,7 @@ uni_child_count(const Universe *u, const Body *p)
 static void
 rel_from_orbit(const Universe *u, double radius, double a, V3 *rel, V3 *drel)
 {
-	double inc = deg2rad(u->p.inclination);
-	double si = sin(inc), ci = cos(inc);
+	double si = u->sin_inc, ci = u->cos_inc;
 	double ca = cos(a), sa = sin(a);
 
 	*rel = v3(radius * ca, radius * sa * si, radius * sa * ci);
@@ -783,28 +794,44 @@ static void
 collide_roots(Universe *u, double h)
 {
 	int i, j, nroots = 0;
-	Body **roots = malloc(sizeof(Body *) * (size_t)(u->n + 1));
+	Body **roots;
 
-	if (!roots)
-		return;
+	if (u->roots_cap < u->n + 1) {
+		int ncap = u->n + 16;
+		Body **nb = realloc(u->roots, sizeof(Body *) * (size_t)ncap);
+
+		if (!nb)
+			return;
+		u->roots = nb;
+		u->roots_cap = ncap;
+	}
+	roots = u->roots;
 	for (i = 0; i < u->n; i++)
 		if (!u->bodies[i]->parent)
 			roots[nroots++] = u->bodies[i];
 
 	for (i = 0; i < nroots; i++) {
+		Body *a = roots[i];
+
 		for (j = i + 1; j < nroots; j++) {
-			Body *a = roots[i], *b = roots[j];
-			V3 d = v3_sub(b->pos, a->pos);
-			double dist = v3_len(d), contact;
-			double ia, ib, vn, pen, speed, reach;
+			Body *b = roots[j];
+			V3 d;
+			double d2, dist, contact;
+			double ia, ib, vn, pen, speed, reach2, sx, sz;
 			V3 n, rel, point, dva, dvb;
 			bool impact, soft;
 
 			if (a->probing || b->probing)
 				continue;
-			reach = hypot(a->hx + b->hx, a->hz + b->hz);
-			if (dist >= reach)
+			/* broad phase without a square root: most pairs miss */
+			d = v3_sub(b->pos, a->pos);
+			d2 = v3_dot(d, d);
+			sx = a->hx + b->hx;
+			sz = a->hz + b->hz;
+			reach2 = sx * sx + sz * sz;
+			if (d2 >= reach2)
 				continue;
+			dist = sqrt(d2);
 			n = dist > 1e-6 ? v3_scale(d, 1.0 / dist) : v3(1, 0, 0);
 			/* the body of a window is the window */
 			contact = rect_contact(a, b, n);
@@ -856,7 +883,6 @@ collide_roots(Universe *u, double h)
 			}
 		}
 	}
-	free(roots);
 }
 
 static void
