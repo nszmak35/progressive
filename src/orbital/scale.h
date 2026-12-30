@@ -159,7 +159,10 @@ pg_canvas_buffer_apply(struct wlr_scene_buffer *buffer, int sx, int sy, void *da
 					nsrc.x += fl * nsrc.width;
 					nsrc.width *= 1.0 - fl - fr;
 				}
-				wlr_scene_buffer_set_source_box(buffer, &nsrc);
+				if (nsrc.x != buffer->src_box.x || nsrc.y != buffer->src_box.y ||
+						nsrc.width != buffer->src_box.width ||
+						nsrc.height != buffer->src_box.height)
+					wlr_scene_buffer_set_source_box(buffer, &nsrc);
 			}
 		}
 	} else {
@@ -170,13 +173,25 @@ pg_canvas_buffer_apply(struct wlr_scene_buffer *buffer, int sx, int sy, void *da
 		dw = dh = 1;
 	}
 
-	wlr_scene_node_set_position(&buffer->node, x0 - px, y0 - py);
-	wlr_scene_buffer_set_dest_size(buffer, dw, dh);
+	{
+		int nx = x0 - px, ny = y0 - py;
+
+		if (buffer->node.x != nx || buffer->node.y != ny)
+			wlr_scene_node_set_position(&buffer->node, nx, ny);
+	}
+	if (buffer->dst_width != dw || buffer->dst_height != dh)
+		wlr_scene_buffer_set_dest_size(buffer, dw, dh);
 	buffer->point_accepts_input = pg_buffer_point_accepts_input;
 
-	wlr_scene_buffer_set_corner_radius(buffer, (c->isfullscreen || client_is_unmanaged(c) || cfg.scenefx_corner_radius <= 0 ||
-		c->cut_l > 0 || c->cut_r > 0) ? 0 :
-		MAX(0, (int)lround((double)cfg.scenefx_corner_radius * d->zoom)));
+	{
+		int rad = (c->isfullscreen || client_is_unmanaged(c) || cfg.scenefx_corner_radius <= 0 ||
+			c->cut_l > 0 || c->cut_r > 0) ? 0 :
+			MAX(0, (int)lround((double)cfg.scenefx_corner_radius * d->zoom));
+		struct fx_corner_radii corners = corner_radii_all(rad);
+
+		if (memcmp(&corners, &buffer->corners, sizeof(corners)) != 0)
+			wlr_scene_buffer_set_corner_radius(buffer, rad);
+	}
 }
 
 /* ---- popups (menus, tooltips, completion lists) follow the scale of their window ---- */

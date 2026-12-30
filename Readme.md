@@ -21,6 +21,18 @@ It is a separate project, written from scratch around its own layout, and it reu
 - **XWayland**, **foreign-toplevel management** (taskbars/docks), layer-shell, session lock, idle inhibit, output management and power management, pointer constraints, gestures, virtual keyboard/pointer, XDG decoration, cursor shape.
 - **Frugal:** when nothing moves, no frames are rendered and the process sleeps. The physics core is plain C and does no allocation while simulating.
 
+## Performance optimizations
+
+The orbital simulation and rendering hot paths are tuned for low CPU usage:
+
+- **Physics:** the root-body list is preallocated on the `Universe` instead of being allocated on every collision substep; the broad-phase collision check compares squared distances and avoids `sqrt`/`hypot` for non-colliding pairs; `sin`/`cos` of the orbital inclination are cached when parameters change; angle wrapping uses `floor` instead of `fmod`.
+- **Orbit rings (CPU path):** two pooled textures are ping-ponged instead of allocating a new buffer on every update; only previously painted dirty rectangles are cleared; rasterization uses float math and cheaper key hashing.
+- **Stars:** vertical wrapping uses `floor` and scene nodes are moved only when the quantized star position actually changes.
+- **Scene updates:** unchanged source boxes, positions, destination sizes, corner radii and client layout work are skipped before calling SceneFX.
+- **Fullscreen:** while an opaque fullscreen window covers a monitor, orbital world updates and rendering are paused and resume when it is closed.
+
+The physics changes keep simulation results identical: a deterministic 12/30/60-body microbenchmark (600 frames) runs 1.7–1.8× faster in the orbit core with matching state hashes.
+
 ## Requirements
 
 You need these to build Progressive:

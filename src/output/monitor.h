@@ -134,7 +134,8 @@ rendermon(struct wl_listener *listener, void *data)
 	dt = clampd(dt, 0.0, 0.1);
 	m->last_ms = now;
 
-	more = world_frame(m, now, dt);
+	/* a fullscreen window hides the orbital world: do not simulate or repaint it */
+	more = world_covered(m) ? false : world_frame(m, now, dt);
 	fades_frame(m, now, &more);
 
 	wlr_scene_output_commit(m->scene_output, NULL);

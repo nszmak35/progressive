@@ -130,8 +130,8 @@ typedef struct Ring {
 	float alpha;                   /* 0..1 fade state */
 	struct wlr_scene_rect *line, *glow;   /* GPU path (top-down view) */
 	struct wlr_scene_buffer *cpu;         /* CPU path (perspective ellipse) */
-	struct wlr_buffer *cpu_buf;
-	int cpu_w, cpu_h;
+	struct wlr_buffer *cpu_pool[2];       /* reused textures (ping-pong) */
+	int cpu_cur;                          /* slot currently shown by `cpu` */
 	int cpu_serial;
 } Ring;
 
@@ -147,7 +147,7 @@ typedef struct Shock {
 	float strength;
 } Shock;
 
-typedef struct { double x, y; float depth; float size; float bright; struct wlr_scene_rect *rect; } StarDot;
+typedef struct { double x, y; float depth; float size; float bright; struct wlr_scene_rect *rect; int ix, iy; } StarDot;
 
 /* What a tag keeps while another tag is shown */
 typedef struct TagState {
